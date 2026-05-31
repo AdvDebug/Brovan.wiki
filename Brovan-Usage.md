@@ -222,6 +222,57 @@ pcap status
 pcap off
 ```
 
+## Address and symbol syntax
+
+Brovan uses the same address parser across most commands that accept addresses, breakpoints, watches, function monitors, memory tools, and similar actions.
+
+### Numeric input
+
+- `123456` → parsed as decimal
+- `0x1E240` → parsed as hexadecimal
+
+Bare hex without the `0x` prefix is not treated as hex, so use `0x` when you want to enter an address in hex.
+
+### Symbol and module syntax
+
+Brovan can also resolve several symbol-style forms:
+
+- `module!export`  
+  Resolves an exported function inside a loaded PE module.
+- `module!export+0x20`  
+  Resolves an export and adds an offset.
+- `module+0x1234`  
+  Resolves a module base plus an offset.
+- `module#Sections!.text`  
+  Resolves the virtual address of a section.
+- `module#OptionalHeader!ImageBase`  
+  Resolves a field inside the module’s optional header.
+- `module#DataDirectory!Import`  
+  Resolves a data directory entry by name.
+- `module#DataDirectory!12`  
+  Resolves a data directory entry by index.
+
+Symbol lookups are case-insensitive.
+
+### Built-in base names
+
+These names can also be used as address bases:
+
+- `PEB` / `_PEB`
+- `TEB` / `_TEB`
+- `ProcessParams` / `RTL_USER_PROCESS_PARAMETERS` / `_RTL_USER_PROCESS_PARAMETERS`
+- `KUSER_SHARED_DATA` / `KUSER`
+
+Examples:
+
+```text
+hexdump PEB 0x100
+disasm ntdll!RtlAllocateHeap 0x80
+bp add kernel32!CreateFileW
+funcmon ntdll!NtOpenFile
+watch add write 0x401000 0x10
+```
+
 ## Notes
 
 - Use `help` first when you are unsure about a command.
