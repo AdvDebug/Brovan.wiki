@@ -267,9 +267,9 @@ Examples:
 
 ```text
 hexdump PEB 0x100
-disasm ntdll!RtlAllocateHeap 0x80
-bp add kernel32!CreateFileW
-funcmon ntdll!NtOpenFile
+disasm ntdll.dll!RtlAllocateHeap 0x80
+bp add kernel32.dll!CreateFileW
+funcmon ntdll.dll!NtOpenFile
 watch add write 0x401000 0x10
 ```
 
