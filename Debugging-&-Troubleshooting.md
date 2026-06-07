@@ -16,7 +16,7 @@ When something fails, start with a focused run that captures the smallest useful
 A common pattern is:
 
 ```bat
-Brovan.exe -c "showinstrs [relevant-code-range-here];debug;start;exit" > logs.txt
+Brovan.exe -c "showinstrs [relevant-code-range-here];debug;start;exit" sample.exe > logs.txt
 ```
 
 This gives you:
