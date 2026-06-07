@@ -124,7 +124,7 @@ When opening an issue, it is usually best to include the exact command you used 
 A good starting point is:
 
 ```bat
-Brovan.exe -c "showinstrs [relevant-code-range-here];debug;start;exit" > logs.txt
+Brovan.exe -c "showinstrs [relevant-code-range-here];debug;start;exit" sample.exe > logs.txt
 ```
 
 Then include:
