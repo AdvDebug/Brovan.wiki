@@ -1,90 +1,148 @@
 # Brovan's Architecture
-Brovan is a multi-guest emulator, with some shared components between them. Currently it supports <a href="https://github.com/unicorn-engine/unicorn">Unicorn</a> as the only backend.
+
+Brovan is a multi-guest emulator, with a large set of components shared between the guests. It runs Windows and Linux programs, and it runs on Windows, Linux and Android hosts.
+
+Brovan is not tied to one CPU backend anymore. Three backends are available today, and you select one with `--backend=<name>`.
+
+* **Unicorn** is the default. It translates the guest code, so the emulator sees every instruction and can hook it. This is the backend to use for analysis.
+* **KVM** runs the guest on the real CPU through the Linux hypervisor.
+* **WHP** runs the guest on the real CPU through the Windows Hypervisor Platform.
+
+The hypervisor backends are much faster, but they don't have the analysis capabilities unicorn has. so some analysis features stay Unicorn-only.
 
 # Main core components
 
-* ```BinaryFile.cs``` which is used to parse binary file formats, and it is used by the emulator in many places, either from the guest or from the core binary emulator to do various operations related to that specific guest, or is used for various analysis. (e.g. the windows guest uses it to parse other modules and add their information to WinModule)
+* `Core/BinaryFile.cs` which parses binary file formats. Many parts of the emulator use it, either from a guest or from the core, to do the operations related to that guest, or to do analysis. For example, the Windows guest uses it to parse other modules and to fill their information into `WinModule`.
 
-* ```BinaryEmulator.cs``` which is the main binary emulation interface, which can accept a guest directly or a BinaryFile class and based on that it will initialize the guest, it also contains the MLFQ Scheduler, in which the guests can use it as a callback (e.g. ExecuteThreadSlice, OnThreadContextLoaded, etc), which provides an easy way to manage threading without duplicate code. it also contains some callbacks for other hooks like CPUID, Syscall, Interrupts, etc.
+* `Core/Emulation/BinaryEmulator.cs` which is the main binary emulation interface. It accepts a guest directly, or a `BinaryFile` that tells it which guest to build. It owns the guest memory map, the handle and object state, the MLFQ scheduler, and the callbacks that guests plug into, such as `ExecuteThreadSlice` and `OnThreadContextLoaded`. It also receives the runtime events like CPUID, syscalls, interrupts and memory faults, and it sends them to the active guest.
 
-* ```GeneralHelper.cs``` which is a general-purpose helper, containing native imports for some winapi/linuxapi functions, the IO helper for sandboxed and cross-platform file access, and any utility functions in there can be found there.
+* `Core/Emulation/BinaryEmulatorHelper.cs` which holds the contracts and the small types the core needs. `IGuestEnvironment` is the interface every guest implements. `IWinSyscall` and `ILinuxSyscall` are the two syscall handler interfaces, and each one documents its argument convention for x86 and for x64. `SyscallDispatchTable<TEntry>` is the packed table used to find a handler from a syscall number without a dictionary lookup. `MemoryRegion`, the allocation and protection flags, and `BrovanSocket`, which applies the network policy, also live here.
 
-* ```StructSerializer.cs``` which is a general struct helper that can be used to parse structs from the emulator, get their size, as well as write them.
+* `Core/Emulation/RuntimeTypes.cs` which holds the runtime thread types. `EmulatedThread` and `CpuContext` describe a guest thread and its saved registers, including the vector registers. `WakeSignal` is the counter that tells the scheduler that something can unblock a thread.
 
-* ```Unicorn``` folder which contains the main unicorn bindings, constants, and native imports.
+* `Core/Emulation/SyscallManager.cs` which holds the user-facing syscall rules, the syscall trace, and the call history that the interactive menu shows. It is separate from the handlers themselves.
+
+* `Core/Emulation/Backends/` which contains `IEmulationBackend`, the interface that hides the CPU backend from the rest of the emulator, `BackendFactory`, which builds the one you asked for, and one folder for each backend. The interface also reports what the backend can and cannot do, for example the highest address it can map and whether RDTSC reaches the emulator.
+
+* `Core/Emulation/UnicornBinding/`, `Core/Emulation/KvmBinding/` and `Core/Emulation/WhpBinding/` which contain the native bindings, constants and imports for each backend. `UnicornCodeCache.cs` saves and reloads the translated code, so a program does not translate itself again on every launch.
+
+* `Core/Emulation/Guests/` which contains `GuestFactory` and the guests. A PE file goes to `WindowsGuest`, an ELF file goes to `LinuxGuest`, and `GenericGuest` runs a raw blob or a memory dump that has no recognized format, including ARM code.
+
+* `Core/Helpers/` which contains the shared helpers. `BinaryHelpers.cs` holds the PE, .NET and ELF parsing types and the common enums. `Utils.cs` and `SimdStringHelpers.cs` hold general utilities. `RegistryManager.cs` reads the real registry hives that the guest sees. `WindowsImage/` holds the importer used by `--install-windows`, with the ISO, WIM, LZX, XPRESS and LZMS readers, plus the Visual C++ runtime and DXVK importers.
+
+* `GeneralHelper.cs` which is the general-purpose helper. It contains the native imports for some Windows and Linux functions, the `IO` helper that gives sandboxed and cross-platform file access, and other utility functions.
+
+* `Core/Emulation/OS/SharedHelpers/StructSerializer.cs` which is the general struct helper. It reads a struct from guest memory, writes one back, and reports its size. `StructSerializerGenerator` generates the fast path for it, so a call site does not change.
+
+* `Core/Emulation/OS/SharedHelpers/WindowManager/` which is the host window layer that both guests use. `WindowManager.cs` holds the shared state and the host event queue, `GuiThreadManager.cs` runs the event-driven GUI thread, and `WindowsWinManager.cs` and `LinuxWinManager.cs` implement the host side. The Android host adds its own manager under `Brovan/Android/`.
+
+* `Core/Emulation/OS/SharedHelpers/AudioManager/` which is the host audio layer, with a sink for each host. The Windows guest audio path runs on top of it.
+
+* `Analysis/` which contains `BinaryAnalyzer.cs`, the disassembly and analysis code built on Iced, and `NetworkTrafficPcapCapture.cs`, which writes the emulated network traffic to a pcap file.
+
+* `EmulationMenu/` which contains the interactive command menu and the built-in debugger, including the call trace, the function monitor and the string scanner.
+
+* `Brovan.Generators/` which contains the Roslyn source generators. `StructSerializerGenerator` emits the struct read and write code. `VulkanForwardGenerator` reads `vk.xml` and emits the Vulkan forwarding layer. `WinRegistryGenerator` emits registry-related code. Generators cannot rewrite call sites, so each one dispatches from a registry instead.
+
+* `Brovan.Graphics/` which contains the graphics side. `brovvulk-icd/` is the small Vulkan ICD that the guest loads, `vulkan-headers/` holds the headers it builds against, and `demo/` is a sample.
+
+* `Brovan/Android/` and `Brovan.Android/` which contain the Android host code and the launcher application. `Brovan/Android/` holds the host implementations, such as the window manager, the audio sink, input, text and the Vulkan WSI. `Brovan.Android/` is the app project that packages them.
+
+# Scheduling and the wake epoch
+
+The MLFQ scheduler lives in `BinaryEmulator`. It gives each runnable thread a slice, drops a thread that uses its whole slice to a lower queue, and ages a thread that waited too long back up.
+
+The scheduler skips its wakeup scan when nothing changed, and it decides that from `WakeSignal`, a counter that every event able to unblock a thread must increase. The eight waitable handle types increase it from their setters. Everything else increases it at the point where the event happens, such as window messages, host input, APCs, thread termination and resume, futex wake, signals and eventfd.
+
+A missing increase drops a wakeup. That reads as a hang, and no test fails, so be careful when you add a new way to unblock a thread. `EmulatedThread.State` has no setter that increases the counter for you, and that is on purpose.
 
 # Windows-specific core files
 
-* `WindowsGuest.cs` which contains the Windows guest implementation, handling Windows process setup, module loading, PEB/TEB creation, thread initialization, APC dispatching, and the Windows-specific emulation flow used at runtime.
+All of these are under `Core/Emulation/OS/Windows/`.
 
-* `BinaryEmulator.WindowsBridge.cs` which connects `BinaryEmulator` to Windows-specific state and helpers, exposing Windows guest accessors and common Windows-facing emulator logic used by the core. this is legacy and will be removed later, it is only there because the Guest-style implementation was added and lots of syscalls already depended on the fact that BinaryEmulator.cs contained everything.
+* `Guests/WindowsGuest.cs` which contains the Windows guest itself. It handles the process setup, module loading, PEB and TEB creation, thread start, APC dispatch, and the Windows-specific flow used at runtime. It also builds the WOW64 view for 32-bit guests, which needs a second TEB and PEB pair and the System32 to SysWOW64 path redirection.
 
-* `WinSyscallsHelper.cs` which contains the shared Windows syscall support code, including handle/object management, shared buffers, device control helpers, and common logic reused across Windows syscall handlers.
+* `BinaryEmulator.WindowsBridge.cs` which connects `BinaryEmulator` to the Windows state and helpers, and exposes the Windows accessors that the core uses. This part is legacy and will be removed later. It only exists because the guest-style implementation came after many syscalls already expected everything to live in `BinaryEmulator.cs`.
 
-* `WinStructs.cs` which contains some windows structure definitions and related helpers used throughout the windows guest, syscall handlers, and runtime state setup. but some structs are written directly using the emulator memory, so you might not find everything here that is actually used by the emulator as some are written manually.
+* `WinSyscallsHelper.cs` which contains the shared Windows syscall support code, such as handle and object management, the shared buffers, the device control helpers, and the logic reused across the handlers. Use the shared buffer it already exposes instead of allocating a new one.
 
-* `WinThreading.cs` which contains Windows thread-state support, including APC tracking, exception state, worker-factory state, and other thread-related Windows runtime data.
+* `WinInternalHelper.cs` and `WinHelperConstants.cs` which hold the internal Windows helper types and the constants and device data types that the handlers share.
 
-* `WindowsFileStream.cs` which provides the Windows file-stream implementation used by the Windows guest, with overlay-backed file IO that prefers the Windows VFS and falls back to allowed host files when appropriate.
+* `WinStructs.cs` which contains many Windows structure definitions and their helpers. Some structures are written straight into guest memory by hand, so you will not find every structure the emulator uses in this file.
 
-* `WindowsVersionInfo.cs` which contains the Windows version/build information written into guest memory and exposed to Windows programs during emulation.
+* `WinThreading.cs` which contains the Windows thread state, such as APC tracking, exception state, worker factory state, and the other per-thread Windows data.
 
-* `Devices/` which contains Windows device emulation such as `ConDrv`, mount manager, physical disk, volume, WMI, and other Windows-specific device handlers.
+* `WindowsFileStream.cs` which is the Windows file stream used by the guest. It prefers the Windows VFS and falls back to the allowed host files when that is correct.
 
-* `Files/`, `Misc/`, `Process/`, `Registry/`, `RPC/`, and `Win32k/`, etc, which contain the Windows syscall handlers grouped by subsystem, covering file operations, process and thread control, registry access, RPC, and win32k/user-mode GUI behavior.
+* `WindowsVersionInfo.cs` which contains the version and build information written into guest memory and reported to Windows programs.
+
+* `Devices/` which contains the emulated Windows devices. It includes `ConDrv` for the console, the AFD socket device, the mount point manager, the physical disk and volume devices, WMI, the KsecDD device that serves CNG, and `BrovVulk`, which forwards Vulkan from the guest to the host driver.
+
+* `Session/` which contains the guest session table, the mailbox, and the remote process support. Each guest process runs in its own Brovan process, and these files let the members of one session find and talk to each other.
+
+* `RPC/` which contains the ALPC and LRPC support, the NDR reader, and the ports under `RPC/Ports/`, such as the API port and the audio service port.
+
+* `Files/`, `Misc/`, `Process/`, `Registry/` and `Win32k/` which contain the Windows syscall handlers grouped by subsystem. They cover file operations, synchronization and object handling, process, thread and memory control, registry access, and the win32k and user-mode GUI behaviour, which includes GDI drawing, window management, input and DPI.
 
 # Linux-specific core files
 
-* `LinuxGuest.cs` which contains the Linux guest implementation, handling ELF loading, module mapping, thread and signal state, Linux syscall dispatch, and the overall Linux-specific emulation flow.
+All of these are under `Core/Emulation/OS/Linux/`, except the guest itself.
 
-* `LinuxSyscallsHelper.cs` which contains shared Linux syscall support code, including errno values, stat helpers, socket and file helpers, memory and process utilities, and other common logic reused across Linux syscall handlers.
+* `Guests/LinuxGuest.cs` which contains the Linux guest. It handles ELF loading, module mapping, thread and signal state, syscall dispatch, and the Linux-specific flow.
 
-* `LinuxFileStream.cs` which provides the Linux file-stream implementation used by the Linux guest, with overlay-backed file IO that prefers Linux VFS-backed paths before falling back to host files when appropriate.
+* `LinuxSyscallsHelper.cs` which contains the shared Linux syscall support code, such as the errno values, the stat helpers, the socket and file helpers, and the memory and process utilities. It also exposes a shared buffer, the same as the Windows side.
 
-* `LinuxStructs.cs` which contains Linux-specific structure definitions and related helpers used throughout the Linux guest and syscall handlers.
+* `LinuxFileStream.cs` which is the Linux file stream used by the guest. It prefers the Linux VFS paths and falls back to host files when that is correct.
 
-* `SpecialPathsHandlers.cs` which handles Linux special paths such as `/dev`, `/proc`, and `/sys`, providing emulated content and behavior for virtual files and device-like paths used by Linux programs.
+* `LinuxStructs.cs` which contains the Linux structure definitions and their helpers.
 
-* `Events/` which contains Linux event-related syscall handlers such as `epoll`, `eventfd`, and `timerfd`.
+* `SpecialPathsHandlers.cs` which handles the special paths such as `/dev`, `/proc` and `/sys`, and gives the emulated content for the virtual files and the device-like paths that Linux programs read.
 
-* `Files/` which contains Linux file-related syscall handlers such as `open`, `read`, `write`, `stat`, `fcntl`, `lseek`, `mount`, and directory enumeration.
+* `Events/` which contains the event syscalls such as `epoll`, `eventfd` and `timerfd`.
 
-* `Misc/` which contains Linux miscellaneous syscall handlers such as `clock_gettime`, `poll`, `pselect6`, `getrandom`, `uname`, and `close`.
+* `Files/` which contains the file syscalls such as `open`, `read`, `write`, `stat`, `fcntl`, `lseek`, `mount` and directory enumeration.
 
-* `network/` which contains Linux networking syscall handlers such as `socket`, `bind`, `connect`, `accept`, `sendto`, `recvfrom`, `setsockopt`, and `socketcall`.
+* `Misc/` which contains the remaining syscalls such as `clock_gettime`, `poll`, `pselect6`, `getrandom`, `uname` and `close`.
 
-* `Process/` which contains Linux process and memory syscall handlers such as `clone`, `mmap`, `mprotect`, `mremap`, `munmap`, `prctl`, `futex`, `brk`, and `arch_prctl`.
+* `network/` which contains the networking syscalls such as `socket`, `bind`, `connect`, `accept`, `sendto`, `recvfrom`, `setsockopt` and `socketcall`.
 
-* `Signals/` which contains Linux signal-related syscall handlers such as `kill`, `tgkill`, `tkill`, `rt_sigaction`, `rt_sigprocmask`, `rt_sigsuspend`, and `sigaltstack`.
+* `Process/` which contains the process and memory syscalls such as `clone`, `mmap`, `mprotect`, `mremap`, `munmap`, `prctl`, `futex`, `brk` and `arch_prctl`.
+
+* `Signals/` which contains the signal syscalls such as `kill`, `tgkill`, `tkill`, `rt_sigaction`, `rt_sigprocmask`, `rt_sigsuspend` and `sigaltstack`.
 
 # Flow
 
-The usual flow for parsing and emulation is designed to keep the core emulator generic while letting each guest control its own behavior.
+The flow keeps the core generic and lets each guest control its own behaviour.
 
 1. A `BinaryFile` is created from the input file.
    * It parses the file format and extracts the information needed for analysis and loading.
-   * This may include headers, sections, imports, exports, symbols, and other format-specific data.
+   * This can include the headers, sections, imports, exports, symbols and other format-specific data.
 
-2. `BinaryEmulator` receives either the `BinaryFile` or a guest directly.
-   * If a `BinaryFile` is provided, `BinaryEmulator` uses it to determine which guest should handle the file.
-   * It then initializes the guest and prepares the emulation environment.
+2. A backend is created from `BackendFactory`.
+   * The `--backend` option selects Unicorn, KVM or WHP. Unicorn is the default.
+   * The rest of the emulator only sees `IEmulationBackend`, so the choice does not change the code above it.
 
-3. The selected guest performs its own setup.
-   * For example, the Windows guest may load modules, build its module list, initialize the PEB/TEB, and prepare memory layout.
-   * The Linux guest perform its own process and memory initialization too.
+3. `BinaryEmulator` receives either the `BinaryFile` or a guest directly.
+   * If a `BinaryFile` is given, `GuestFactory` picks the guest from the file format.
+   * A file with no recognized format can still run through `GenericGuest`.
 
-4. `BinaryEmulator` configures execution and backend state.
-   * Memory mappings, registers, hooks, and backend-specific settings are applied here.
-   * Shared helpers such as `StructSerializer` and `GeneralHelper` are used whenever needed.
+4. The selected guest does its own setup.
+   * The Windows guest loads the modules, builds the module list, creates the PEB and TEB, and prepares the memory layout. For a 32-bit program it also builds the WOW64 view.
+   * The Linux guest maps the ELF image and does its own process and memory setup.
 
-5. Execution begins through the emulator backend.
-   * Unicorn handles instruction execution.
-   * During execution, callbacks are forwarded to the guest when guest-specific handling is required.
+5. `BinaryEmulator` configures the execution state.
+   * Memory mappings, registers, hooks and backend-specific settings are applied here.
+   * The shared helpers such as `StructSerializer` and `GeneralHelper` are used when needed.
 
-6. The guest and scheduler cooperate during runtime.
-   * The MLFQ scheduler manages thread execution and slicing.
-   * Callbacks such as `ExecuteThreadSlice` and `OnThreadContextLoaded` allow the guest to integrate with scheduling without duplicating logic.
+6. Execution starts through the backend.
+   * The backend executes the instructions.
+   * During execution, the callbacks go back to the guest when guest-specific handling is needed.
 
-7. Runtime events are handled through shared emulator callbacks.
-   * CPUID, syscalls, interrupts, exceptions, and other events are intercepted by `BinaryEmulator`.
-   * The emulator forwards these events to the active guest or handles them through common logic when possible.
+7. The guest and the scheduler work together at runtime.
+   * The MLFQ scheduler manages the threads and their slices.
+   * `ExecuteThreadSlice` and `OnThreadContextLoaded` let the guest join the scheduling without repeating the logic.
+   * Anything that makes a blocked thread runnable must increase `WakeSignal`, or the scheduler does not look.
+
+8. Runtime events go through the shared callbacks.
+   * CPUID, syscalls, interrupts, exceptions and memory faults arrive at `BinaryEmulator`.
+   * The emulator sends them to the active guest, or handles them with the common logic when it can.
