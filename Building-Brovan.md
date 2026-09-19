@@ -3,7 +3,7 @@ Building Brovan is pretty straight-forward, but there's some things to keep in m
 
 ## Requirements
 
-* .NET 8 SDK or up.
+* .NET 9 SDK or up.
 * x64 runtime environment
 * CMake (for building Unicorn from source)
 * C++ compiler (MSVC on Windows, GCC/Clang on Linux)
