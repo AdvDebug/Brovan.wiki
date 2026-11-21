@@ -12,25 +12,73 @@ Everything before the binary path is treated as a Brovan option. Everything afte
 
 ## CLI options
 
+Options that take a value accept both `--option=value` and `--option value`. The **Setting** column is the matching key in `settings.json` (see [Settings file](#settings-file)).
+
+### General
+
+| Option | Setting | Meaning |
+| --- | --- | --- |
+| `-h`, `--help` | | Show the built-in help text. |
+| `-c`, `--command <commands>` | | Run shell commands directly, separated by `;`. Without it, Brovan stops at the interactive shell and waits for `start`. |
+| `-s`, `--silent` | `log.silent` | Only show output coming from the emulated program. |
+| `-q`, `--quick` | `backend.quick` | Quick mode, which uses less memory on large binaries. Currently always on. |
+| `--cwd <dir>` | | Folder the emulated program starts in. Defaults to the folder of the binary. |
+| `--guest-cmdline <string>` | | Command line for the emulated program, without `argv[0]`, used instead of the trailing arguments. `--cwd` and `--guest-cmdline` also accept `base64:<value>`, so quotes and spaces survive. |
+
+### Backend and speed
+
+| Option | Setting | Meaning |
+| --- | --- | --- |
+| `--backend=<unicorn\|whp\|kvm>` | `backend.kind` | Emulation backend. `unicorn` (the default) runs on every host. `whp` (Windows Hypervisor Platform, Windows only) and `kvm` (Linux only) run guest code on the real CPU and are much faster. |
+| `--cores=<n>` | `backend.cores` | Guest threads a hypervisor backend runs at once, from 0 to 4096. `0` (the default) picks the host's logical processors minus one. |
+| `--no-smp` | `backend.smp` | Run guest threads one at a time on a hypervisor backend, through the cooperative scheduler. |
+| `--no-guest-kernel` | `backend.guest-kernel` | Send every system call to the host, even those a hypervisor backend can serve inside the guest. |
+| `--no-hooks` | `backend.hooks` | Run without instrumentation hooks, except for some essential ones. Most speed, least visibility. |
+| `--jit-cache[=<dir>]` | `jit.cache`, `jit.cache-dir` | Reuse a persisted Unicorn code cache, so a program does not translate itself again on every launch. On by default, in `.jitcache` next to Brovan. |
+| `--no-jit-cache` | `jit.cache` | Do not read or write the code cache. |
+| `--jit-cache-stats` | `jit.stats` | Print code cache statistics when the emulated program exits. |
+| `--low-memory=<level>` | `platform.low-memory` | Trade speed for a smaller footprint: `off` (the default), `minimal`, `medium`, `high` or `aggressive`. Each step shrinks the caches and pools further and tells the program the machine has less memory. |
+| `--render-scale=<0.25-1>` | `graphics.render-scale` | Android only. Fraction of the window the program renders at. Below 1 its render targets get smaller and the display scales the result back up. |
+
+### Network
+
+| Option | Setting | Meaning |
+| --- | --- | --- |
+| `--net=<none\|loopback\|full>` | `net.mode` | Host networking policy. `loopback` (the default) allows this computer only. |
+| `--net-allow=<ip>` | `net.allow` | Allow one IPv4 or IPv6 address on top of the policy. Repeat it to allow more. |
+
+### Setup
+
+These options do their job and exit without running a program.
+
 | Option | Meaning |
 | --- | --- |
-| `-q`, `--quick` | Run in quick mode. this is recommended for large binaries and smaller memory usage, currently always enabled. |
-| `-h`, `--help` | Show the built-in help text. |
-| `-s`, `--silent` | Only show standard output coming from the emulated program. |
-| `-c`, `--command` | Run commands directly, separated by `;`. |
-| `--net=<mode>` | Set host networking policy: `none`, `loopback` (default), or `full`. |
-| `--net-allow=<ip>` | Allow a specific IPv4 or IPv6 address in addition to the selected policy. |
-| `--no-hooks` | Run without hooks except for some essential ones. Useful when you want maximum performance. |
+| `--install-dxvk[=<tag>]` | Download a DXVK release into the emulated `System32` and `SysWOW64`. Direct3D 8 to 11 programs are translated to Vulkan through it. Defaults to the newest release; pass a tag such as `v2.7.1` to pin one. |
+| `--install-windows` | Extract the system libraries, registry hives and the other `C:\Windows` files Brovan needs from Windows installation media, then install the Visual C++ runtimes. Linux and Android hosts need this, because they have no Windows files of their own. |
+| `--windows-iso <path>` | The ISO, `install.wim` or `install.esd` for `--install-windows`, or a direct URL to one. |
+| `--windows-image <n>` | Edition index inside the installation image. Defaults to 1. |
+| `--accept-windows-license` | Skip the license prompt. Using the extracted files needs a valid Windows license. |
+| `--install-runtimes` | Download only the Visual C++ runtimes into `WindowsLibs`. Useful when the Windows system files are already in place. |
 
 ### Examples
 
 ```text
 Brovan sample.exe
-Brovan --quick sample.exe
-Brovan --quick -c "start;showinstrs;run" sample.exe
-Brovan --net=none sample.elf
-Brovan --silent sample.exe
+Brovan --backend=whp -c "start;exit" C:\Games\Game\Game.exe
+Brovan -c "start;showinstrs;run" sample.exe
+Brovan -c "syscall trace on;start;syscall export calls.json json;exit" sample.exe
+Brovan --net=none -s sample.elf
+Brovan --install-dxvk
+Brovan --install-windows --windows-iso ~/Downloads/Win11.iso
 ```
+
+## Settings file
+
+On its first start Brovan writes `settings.json` next to itself, with a comment above each key. Every option in the **Setting** column above can be set there, so you do not have to pass it each time. `graphics.relax-vulkan`, which claims the core Vulkan features nothing stands in for, has no command-line option and is set only there.
+
+A setting can also come from an environment variable named `BROVAN_` plus the key in capitals, with `.` and `-` written as `_`. For example, `BROVAN_BACKEND_KIND=whp` picks the WHP backend.
+
+When the same setting is given more than once, the command line wins over the environment variable, which wins over `settings.json`.
 
 ## Interactive shell overview
 
